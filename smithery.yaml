@@ -1,0 +1,30 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+    additionalProperties: false
+  commandFunction: |
+    () => ({
+      command: 'node',
+      args: ['dist/index.js']
+    })
+
+build:
+  dockerfile: Dockerfile
+
+description: |
+  XTapDown MCP Server — 6 X (Twitter) creator tools. Download tweets,
+  get curated hashtags, best posting times, viral hook formulas, and
+  calculate engagement rate + ads revenue share — all from any LLM client.
+  No auth, no rate limits, no paid APIs.
+
+keywords:
+  - twitter
+  - x
+  - tweet-downloader
+  - creator-tools
+  - hashtags
+  - engagement-rate
+  - ads-revenue
+  - social-media
