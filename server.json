@@ -1,0 +1,58 @@
+{
+  "$schema": "https://modelcontextprotocol.io/schemas/server.json",
+  "name": "io.github.farukkolip/xtapdown-mcp",
+  "displayName": "XTapDown",
+  "description": "XTapDown MCP Server — 14 X (Twitter) creator tools. Download tweets (video / GIF / image / archive), curated hashtags, best posting times, viral hooks, engagement & ad-revenue calculators, thread splitter, character counter, advanced-search URL builder, fancy Unicode bio generator, viral patterns by niche, and the full search-operator cheatsheet. No auth, no rate limits on the curated tools.",
+  "version": "1.2.1",
+  "license": "MIT",
+  "homepage": "https://xtapdown.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/farukkolip/xtapdown-mcp"
+  },
+  "author": {
+    "name": "Faruk Kolip",
+    "url": "https://xtapdown.com"
+  },
+  "categories": ["social-media", "content-creation", "productivity"],
+  "keywords": [
+    "x",
+    "twitter",
+    "tweet-downloader",
+    "social-media",
+    "creator-toolkit",
+    "hashtags",
+    "engagement-rate"
+  ],
+  "transports": [
+    {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "xtapdown-mcp"]
+    }
+  ],
+  "capabilities": {
+    "tools": true,
+    "resources": false,
+    "prompts": false
+  },
+  "tools": [
+    {
+      "name": "download_tweet",
+      "description": "Download any X post — video, GIF, image, or article."
+    },
+    { "name": "get_x_hashtags", "description": "Curated X hashtags by niche + strategy tips." },
+    { "name": "get_best_time_to_post_x", "description": "Best posting windows by country with reasoning." },
+    { "name": "generate_tweet_hook", "description": "Tweet hook formulas across 8 categories." },
+    { "name": "calculate_x_engagement_rate", "description": "Engagement rate calculator with tier-aware bands." },
+    { "name": "calculate_x_ads_revenue", "description": "Premium creator ads revenue share payout estimator." },
+    { "name": "get_x_trends", "description": "Live trending topics by country (17 countries)." },
+    { "name": "count_tweet_characters", "description": "X-weighted character counter with t.co URL math." },
+    { "name": "split_long_text_into_thread", "description": "Split long text into ≤280-char numbered tweets." },
+    { "name": "build_x_search_url", "description": "X advanced-search URL from structured filters." },
+    { "name": "generate_fancy_unicode_text", "description": "ASCII → fancy Unicode for bios (7 styles)." },
+    { "name": "get_tweet_screenshot_url", "description": "Deep-link to /tweet-screenshot with presets." },
+    { "name": "find_viral_tweets_for_niche", "description": "Top creators + 3 viral templates per niche." },
+    { "name": "get_x_search_operators_cheatsheet", "description": "Full X advanced-search operator reference." }
+  ]
+}

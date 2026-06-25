@@ -287,7 +287,7 @@ function pickBand(followers, er) {
 // ============================================================
 const server = new mcp_js_1.McpServer({
     name: "xtapdown",
-    version: "1.2.0",
+    version: "1.2.1",
 });
 // ─── TOOL 1: Download X (Twitter) Post ──────────────────────────────────────
 server.tool("download_tweet", "Download an X (Twitter) post — video, GIF, images, or article. Returns direct media URLs, author info, and engagement stats. Uses the public X syndication endpoint, no auth required.", {
@@ -1017,7 +1017,7 @@ if (isHttp) {
         await transport.handleRequest(req, res);
     });
     app.get("/", (_req, res) => {
-        res.json({ name: "xtapdown-mcp", version: "1.2.0", status: "ok" });
+        res.json({ name: "xtapdown-mcp", version: "1.2.1", status: "ok" });
     });
     const port = Number(process.env.PORT) || 3000;
     app.listen(port, () => {

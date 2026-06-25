@@ -1,6 +1,7 @@
 {
   "name": "xtapdown-mcp",
-  "version": "1.2.0",
+  "mcpName": "io.github.farukkolip/xtapdown-mcp",
+  "version": "1.2.1",
   "description": "XTapDown MCP Server — Download X (Twitter) videos, get hashtags, best posting times, viral hooks, engagement & ad-revenue calculators",
   "main": "dist/index.js",
   "bin": {
@@ -27,14 +28,18 @@
   ],
   "keywords": [
     "mcp",
+    "model-context-protocol",
+    "claude",
+    "anthropic",
     "x",
     "twitter",
     "xtapdown",
-    "hashtags",
-    "downloader",
-    "tweet",
+    "x-tools",
+    "twitter-tools",
     "creator-toolkit",
-    "model-context-protocol"
+    "tweet-downloader",
+    "hashtags",
+    "engagement-rate"
   ],
   "license": "MIT",
   "homepage": "https://xtapdown.com",

@@ -308,7 +308,7 @@ function pickBand(followers: number, er: number) {
 
 const server = new McpServer({
   name: "xtapdown",
-  version: "1.2.0",
+  version: "1.2.1",
 });
 
 // ─── TOOL 1: Download X (Twitter) Post ──────────────────────────────────────
@@ -1127,7 +1127,7 @@ if (isHttp) {
   });
 
   app.get("/", (_req, res) => {
-    res.json({ name: "xtapdown-mcp", version: "1.2.0", status: "ok" });
+    res.json({ name: "xtapdown-mcp", version: "1.2.1", status: "ok" });
   });
 
   const port = Number(process.env.PORT) || 3000;
