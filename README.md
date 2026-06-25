@@ -6,11 +6,13 @@ the [XTapDown](https://xtapdown.com) X (Twitter) creator toolkit.
 
 Six tools, zero auth, zero rate limits for the data tools, free.
 
-## Tools (12)
+## Tools (14)
+
+Full coverage of every XTapDown web tool — 4 downloaders (video, GIF, image, full archive) consolidated under a single `download_tweet` since they share one X syndication endpoint.
 
 | Tool | Description |
 |------|-------------|
-| `download_tweet` | Download any X post — video, GIF, image, or article. Returns direct media URLs, author info, engagement stats. |
+| `download_tweet` | Download any X post — video, GIF, image, or article. Returns direct media URLs, author info, engagement stats. Covers /twitter-video-downloader, /twitter-gif-downloader, /twitter-image-downloader and /tweet-downloader. |
 | `get_x_hashtags` | Curated X hashtags for a niche (tech, finance, marketing, politics, sports, business, ai, gaming, writing, fitness, design, general) + strategy tips. |
 | `get_best_time_to_post_x` | Best posting windows on X by country (12 countries) with the reasoning behind each slot. |
 | `generate_tweet_hook` | Battle-tested tweet hook formulas across 8 categories (Curiosity, Controversy, Authority, List, Story, Question, Numbers, Reframe). |
@@ -21,6 +23,8 @@ Six tools, zero auth, zero rate limits for the data tools, free.
 | `split_long_text_into_thread` | Split long text into ≤280-char numbered tweets respecting sentence/word boundaries + t.co URL math. |
 | `build_x_search_url` | Build an X advanced-search URL from structured filters (from:, since:, min_faves:, lang:, filter:media, etc). |
 | `generate_fancy_unicode_text` | Convert ASCII to fancy Unicode (bold, italic, monospace, script, double-struck, small-caps, bold-italic) for bios and tweets. |
+| `get_tweet_screenshot_url` | Deep-link to the XTapDown screenshot tool with theme + background presets pre-filled (PNG rendering happens client-side in the browser). |
+| `find_viral_tweets_for_niche` | Top creators in a niche plus 3 viral tweet templates with explanations of why each one works. |
 | `get_x_search_operators_cheatsheet` | Full X advanced-search operator reference, grouped by category, updated for 2026. |
 
 ## Install

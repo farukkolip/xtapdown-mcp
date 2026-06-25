@@ -308,7 +308,7 @@ function pickBand(followers: number, er: number) {
 
 const server = new McpServer({
   name: "xtapdown",
-  version: "1.1.0",
+  version: "1.2.0",
 });
 
 // ─── TOOL 1: Download X (Twitter) Post ──────────────────────────────────────
@@ -870,7 +870,169 @@ server.tool(
   }
 );
 
-// ─── TOOL 12: X Search Operators Cheatsheet ────────────────────────────────
+// ─── TOOL 12: Tweet Screenshot URL Builder ────────────────────────────────
+server.tool(
+  "get_tweet_screenshot_url",
+  "Generate a deep-link to XTapDown's tweet screenshot tool with the tweet URL and styling pre-filled. The PNG/JPG rendering happens client-side in the browser — this tool returns a ready-to-open URL plus a checklist of available styles.",
+  {
+    tweetUrl: z.string().describe("X (Twitter) post URL to screenshot"),
+    theme: z.enum(["light","dim","pureBlack"]).default("light").describe("Native X theme to render against"),
+    background: z.enum(["plain","gradient","mesh","grid","noise","dots","wave"]).default("plain").describe("Decorative background preset"),
+  },
+  async ({ tweetUrl, theme, background }) => {
+    const id = extractTweetId(tweetUrl);
+    if (!id) {
+      return { content: [{ type: "text", text: "❌ Invalid URL. Provide an x.com or twitter.com /status/<id> link." }] };
+    }
+    const params = new URLSearchParams({ url: tweetUrl, theme, bg: background });
+    const deepLink = `https://xtapdown.com/tweet-screenshot?${params.toString()}`;
+    const out = [
+      `🖼️ Tweet Screenshot — open in browser to render`,
+      ``,
+      `Tweet ID: ${id}`,
+      `Theme:    ${theme}  (light · dim · pureBlack)`,
+      `BG:       ${background}  (plain · gradient · mesh · grid · noise · dots · wave)`,
+      ``,
+      `🔗 ${deepLink}`,
+      ``,
+      `Click the link to open the tool with your settings preselected. Use the Download button there to save as PNG / JPG.`,
+      `(PNG rendering requires the browser canvas — not generated server-side.)`,
+    ].join("\n");
+    return { content: [{ type: "text", text: out }] };
+  }
+);
+
+// ─── TOOL 13: Find Viral Tweets for Niche ─────────────────────────────────
+const VIRAL_PATTERNS: Record<string, { topCreators: string[]; templates: { hook: string; why: string }[] }> = {
+  tech: {
+    topCreators: ["@levelsio", "@swyx", "@dhh", "@patio11", "@simonw", "@danabra_mov"],
+    templates: [
+      { hook: "Just shipped: [feature] in [unexpectedly short time]. Here's the [number]-line trick.", why: "Build-in-public crowd shares + comments at high rate when shipping evidence is concrete." },
+      { hook: "After [N] months running [project] in production, here's the [number] decisions I'd reverse.", why: "Regret/learning framing earns bookmarks from anyone building similar systems." },
+      { hook: "Stop reaching for [popular tool]. [Less-known alternative] is faster, cheaper and easier to debug. Here's why.", why: "Contrarian tool takes generate quote-tweet debate, the strongest reach amplifier on X." },
+    ],
+  },
+  finance: {
+    topCreators: ["@Mr_Derivatives", "@TheFinanceNewb", "@MorningBrew", "@CompoundCharlie", "@MichelleSchroe1", "@business"],
+    templates: [
+      { hook: "$[amount] in [time] using [unconventional strategy]. Receipts in thread.", why: "Money outcome + time anchor + receipts promise is the highest-converting opener in FinTwit." },
+      { hook: "Most people miss this about [topic] — and it's costing them $[amount] a year.", why: "Loss aversion + named dollar cost is the most reliable reply-driver in the niche." },
+      { hook: "Predicted [event] [time] ago. Here's what I'm watching now (chart attached).", why: "Prior-call screenshot + new prediction is the FinTwit credibility stack." },
+    ],
+  },
+  marketing: {
+    topCreators: ["@amandagoetz", "@katelinholt", "@evyatarvf", "@gregisenberg", "@dickiebush", "@niktalreja"],
+    templates: [
+      { hook: "Audited [N] [niche] posts. [Counterintuitive % stat] do this one thing wrong.", why: "Audit framing + skewed-distribution stat is the most-bookmarked marketing format on X." },
+      { hook: "Took a [client/account] from [X] to [Y] in [time]. The 3-tweet playbook:", why: "Outcome + time + small-number playbook promise lifts thread completion to 70%+." },
+      { hook: "Hot take: the era of [outdated tactic] is dead. Here's what replaces it.", why: "Era-ending hot takes earn the most QT discourse in marketing X." },
+    ],
+  },
+  politics: {
+    topCreators: ["@nytimes", "@washingtonpost", "@axios", "@joshtpm", "@ezraklein", "@MaggieNYT"],
+    templates: [
+      { hook: "BREAKING: [specific fact]. Source: [outlet] — [date].", why: "Pure news framing with a hard source link wins the reply race during fast-moving stories." },
+      { hook: "Three things that just happened in [story] that nobody's connecting yet:", why: "Synthesis framing during fast news lets you out-perform first-out-the-door takes." },
+      { hook: "The [official/agency] just [verb]. This is exactly what [historical analog] did in [year].", why: "Historical analog framing earns long reply threads from policy wonks." },
+    ],
+  },
+  sports: {
+    topCreators: ["@FabrizioRomano", "@ESPNFC", "@TheAthletic", "@AdamSchefter", "@wojespn", "@OptaJoe"],
+    templates: [
+      { hook: "[Team] just [event]. [One sharp tactical/narrative claim].", why: "First-take framing during live moments captures the early reply window." },
+      { hook: "[Player] career arc: a thread in [number] tweets and [number] charts.", why: "Stat-heavy career retrospectives earn off-day engagement long after games end." },
+      { hook: "Tactical breakdown: how [team] beat [team] in [duration]. (with arrows)", why: "Annotated tactics screenshots are the most-bookmarked sports format on X." },
+    ],
+  },
+  business: {
+    topCreators: ["@naval", "@morganhousel", "@AlexHormozi", "@shaanvp", "@dharmesh", "@Suhail"],
+    templates: [
+      { hook: "[Counterintuitive business principle]. (And why every founder I respect ignores it.)", why: "Principle + dissent stance is the founder-X tonal sweet spot — earns saves AND quotes." },
+      { hook: "Spent [years] building [type of business]. The [number] things I'd tell my younger self:", why: "Founder regret framing converts to follows at 2x normal advice posts." },
+      { hook: "[Famous company] just made a $[amount] mistake. Here's the framework that would've prevented it.", why: "Case-study + framework promise pairs entertainment with utility — viral structure." },
+    ],
+  },
+  ai: {
+    topCreators: ["@karpathy", "@sama", "@AnthropicAI", "@OpenAI", "@goodside", "@simonw"],
+    templates: [
+      { hook: "[Model] just [capability]. Demo in [N] seconds:", why: "Capability + short demo is the AI niche's most-shared format. Pair with a screen recording." },
+      { hook: "Compared [Model A] vs [Model B] on [task]. The result surprised me:", why: "A/B comparisons earn debate threads from researchers + practitioners alike." },
+      { hook: "Built [thing] with [N] lines of code using [model]. Repo + demo:", why: "Code + demo + repo trio is the maximum-credibility AI tweet format." },
+    ],
+  },
+  gaming: {
+    topCreators: ["@GameSpot", "@IGN", "@Wario64", "@Geoff_LB", "@PlayStation", "@Xbox"],
+    templates: [
+      { hook: "[Game] just got [update/patch]. The [N] changes that actually matter:", why: "Patch synthesis framings out-perform raw patch-notes reposts during release windows." },
+      { hook: "Played [N] hours of [new release]. Here's the unfiltered verdict.", why: "Hours-played stamp + 'unfiltered' framing earns trust before the take even starts." },
+      { hook: "Speedrun: [game] in [time]. The [N] tricks I used:", why: "Achievement + how-to combination is universally shareable in gaming." },
+    ],
+  },
+  writing: {
+    topCreators: ["@nicolascole77", "@dickiebush", "@thejustinwelsh", "@SaltyAF_", "@WritersOfX"],
+    templates: [
+      { hook: "Wrote [N] words today. Here's the routine that made it possible:", why: "Output stamp + replicable routine earns saves from the entire writing community." },
+      { hook: "Read [N] books on [topic]. The [number] frameworks that actually changed how I think:", why: "Reading-volume + distilled frameworks is the highest-leverage writing-X format." },
+      { hook: "Rewrote this sentence [N] times. The final version is half as long and twice as good.", why: "Craft-process posts with before/after pair earn long reply threads from other writers." },
+    ],
+  },
+  fitness: {
+    topCreators: ["@bryanjohnson", "@HubermanLab", "@PeterAttiaMD", "@hubermanlab", "@MarkBellsPowerProject"],
+    templates: [
+      { hook: "Tracked [biomarker] for [N] days. Did [protocol]. Result: [counterintuitive number].", why: "Self-experimentation + biomarker is the n-of-1 framing fitness X rewards most." },
+      { hook: "Stop doing [common fitness advice]. Here's what the research actually shows.", why: "Health-skeptic takes paired with citations earn the most replies in the niche." },
+      { hook: "[N] supplements I quit. [N] I kept. Here's why:", why: "Subtract-then-add framing is the highest-converting wellness format on X." },
+    ],
+  },
+  design: {
+    topCreators: ["@jjcomms", "@steveschoger", "@meowwbarrk", "@dann", "@brian_lovin", "@adamwathan"],
+    templates: [
+      { hook: "Redesigned [famous brand]'s [thing]. Before / after:", why: "Unsolicited redesign with before/after is the niche's most-shareable format." },
+      { hook: "[N] design mistakes I see weekly on [product type] — ranked by ugliness:", why: "Mistakes + ranking + visual examples drive saves." },
+      { hook: "Why [popular design] secretly works: [N]-tweet breakdown.", why: "Reverse-engineering shipped designs is the most-bookmarked deep-dive format." },
+    ],
+  },
+  general: {
+    topCreators: ["@naval", "@elonmusk", "@PaulG", "@balajis", "@morganhousel"],
+    templates: [
+      { hook: "[Counterintuitive observation]. [One-line example].", why: "Aphoristic format is the highest-shared structure on X across all niches." },
+      { hook: "Spent [time] thinking about [topic]. Here's the unified take:", why: "Synthesis posts after long thinking earn quote-tweets from across niches." },
+      { hook: "The hardest part of [universal experience] is [non-obvious thing].", why: "Universal-truth + non-obvious payoff is the most-relatable opener on X." },
+    ],
+  },
+};
+
+server.tool(
+  "find_viral_tweets_for_niche",
+  "Get the top X (Twitter) creators in a niche plus 3 viral tweet templates with explanations of why each one works. Pulls from XTapDown's curated viral pattern library.",
+  {
+    niche: z.enum([
+      "tech","finance","marketing","politics","sports","business","ai","gaming","writing","fitness","design","general"
+    ]).describe("Niche to surface viral patterns for"),
+  },
+  async ({ niche }) => {
+    const data = VIRAL_PATTERNS[niche];
+    if (!data) return { content: [{ type: "text", text: "❌ Unknown niche." }] };
+    const out = [
+      `🔥 Viral Patterns — ${niche}`,
+      ``,
+      `Top creators to study:`,
+      ...data.topCreators.map(c => `  ${c}`),
+      ``,
+      `Templates that go viral in this niche:`,
+      ``,
+      ...data.templates.map((t, i) => [
+        `${i + 1}. "${t.hook}"`,
+        `   💡 ${t.why}`,
+        ``,
+      ].join("\n")),
+      `🔗 Live finder with full creator profiles + sorted search: https://xtapdown.com/viral-tweet-finder`,
+    ].join("\n");
+    return { content: [{ type: "text", text: out }] };
+  }
+);
+
+// ─── TOOL 14: X Search Operators Cheatsheet ────────────────────────────────
 const SEARCH_OPS: { category: string; ops: { syntax: string; example: string; desc: string }[] }[] = [
   { category: "User & account", ops: [
     { syntax: "from:username", example: "from:elonmusk Tesla", desc: "Posts by a specific user." },
@@ -965,7 +1127,7 @@ if (isHttp) {
   });
 
   app.get("/", (_req, res) => {
-    res.json({ name: "xtapdown-mcp", version: "1.1.0", status: "ok" });
+    res.json({ name: "xtapdown-mcp", version: "1.2.0", status: "ok" });
   });
 
   const port = Number(process.env.PORT) || 3000;
