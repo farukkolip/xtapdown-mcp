@@ -6,7 +6,7 @@ the [XTapDown](https://xtapdown.com) X (Twitter) creator toolkit.
 
 Six tools, zero auth, zero rate limits for the data tools, free.
 
-## Tools
+## Tools (12)
 
 | Tool | Description |
 |------|-------------|
@@ -16,6 +16,12 @@ Six tools, zero auth, zero rate limits for the data tools, free.
 | `generate_tweet_hook` | Battle-tested tweet hook formulas across 8 categories (Curiosity, Controversy, Authority, List, Story, Question, Numbers, Reframe). |
 | `calculate_x_engagement_rate` | Compute engagement rate using the public follower-based formula, with tier-aware benchmark bands. |
 | `calculate_x_ads_revenue` | Estimate monthly Premium creator ads-revenue-share payout from impressions, with eligibility check. |
+| `get_x_trends` | Live trending topics on X by country (17 countries) — refreshed roughly hourly. |
+| `count_tweet_characters` | X-weighted character count (CJK ×2, emoji ×2, URLs ×23 t.co) with thread-split warning. |
+| `split_long_text_into_thread` | Split long text into ≤280-char numbered tweets respecting sentence/word boundaries + t.co URL math. |
+| `build_x_search_url` | Build an X advanced-search URL from structured filters (from:, since:, min_faves:, lang:, filter:media, etc). |
+| `generate_fancy_unicode_text` | Convert ASCII to fancy Unicode (bold, italic, monospace, script, double-struck, small-caps, bold-italic) for bios and tweets. |
+| `get_x_search_operators_cheatsheet` | Full X advanced-search operator reference, grouped by category, updated for 2026. |
 
 ## Install
 

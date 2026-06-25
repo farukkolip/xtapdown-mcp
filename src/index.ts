@@ -308,7 +308,7 @@ function pickBand(followers: number, er: number) {
 
 const server = new McpServer({
   name: "xtapdown",
-  version: "1.0.0",
+  version: "1.1.0",
 });
 
 // ─── TOOL 1: Download X (Twitter) Post ──────────────────────────────────────
@@ -568,6 +568,378 @@ server.tool(
   }
 );
 
+// ─── TOOL 7: Get Live X Trends ─────────────────────────────────────────────
+server.tool(
+  "get_x_trends",
+  "Get the current top trending topics on X (Twitter) for a country. Live data refreshed roughly hourly by the XTapDown trends collector.",
+  {
+    country: z.enum(["US","GB","CA","AU","TR","DE","FR","BR","MX","JP","AR","IN","ES","IT","NL","SA","AE"])
+      .describe("Country code (ISO 3166-1 alpha-2)"),
+    limit: z.number().int().min(1).max(50).default(20).describe("Max trends to return (1-50, default 20)"),
+  },
+  async ({ country, limit }) => {
+    try {
+      const res = await fetch(`https://xtapdown.com/api/trends?country=${country}`, {
+        headers: { "User-Agent": "xtapdown-mcp/1.1.0" },
+      });
+      if (!res.ok) {
+        return { content: [{ type: "text", text: `❌ Upstream error: HTTP ${res.status}` }] };
+      }
+      const data = await res.json() as { trends?: Array<{ rank: number; name: string; query: string; url: string; isHashtag: boolean }> };
+      const trends = (data.trends ?? []).slice(0, limit);
+      if (trends.length === 0) {
+        return { content: [{ type: "text", text: `⚠️ No trends available for ${country} right now (collector may be backfilling).` }] };
+      }
+      const out = [
+        `📈 X Trends — ${country} (top ${trends.length})`,
+        ``,
+        ...trends.map(t => {
+          const name = t.name.startsWith("#") ? t.name : (t.isHashtag ? `#${t.name}` : t.name);
+          return `${String(t.rank).padStart(2)}. ${name}\n     → ${t.url}`;
+        }),
+        ``,
+        `🔗 Live dashboard: https://xtapdown.com/trends/${country}`,
+      ].join("\n");
+      return { content: [{ type: "text", text: out }] };
+    } catch (err) {
+      return { content: [{ type: "text", text: `❌ Network error: ${err instanceof Error ? err.message : "unknown"}` }] };
+    }
+  }
+);
+
+// ─── TOOL 8: Count Tweet Characters (X-weighted) ──────────────────────────
+server.tool(
+  "count_tweet_characters",
+  "Count tweet characters using X's official weighted-length formula. CJK ideographs, fullwidth chars, and most emoji count as 2; URLs always count as 23 (t.co shortening). Returns char count, remaining budget for free + Premium limits, and a warning if a thread split is needed.",
+  {
+    text: z.string().describe("Tweet text to measure"),
+  },
+  async ({ text }) => {
+    const TCO_LEN = 23;
+    const FREE_LIMIT = 280;
+    const PREMIUM_LIMIT = 25_000;
+    const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+    const normalized = text.replace(URL_RE, "x".repeat(TCO_LEN));
+
+    let count = 0;
+    for (const ch of normalized) {
+      const cp = ch.codePointAt(0) || 0;
+      if (
+        (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0x303E) ||
+        (cp >= 0x3041 && cp <= 0x33FF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+        (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xA000 && cp <= 0xA4CF) ||
+        (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+        (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+        (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x1F000
+      ) count += 2;
+      else count += 1;
+    }
+
+    const urls = (text.match(URL_RE) || []).length;
+    const overFree = count > FREE_LIMIT;
+    const overPremium = count > PREMIUM_LIMIT;
+
+    const out = [
+      `🔢 Tweet Length`,
+      ``,
+      `Weighted count: ${count}`,
+      `URLs detected:  ${urls} (each counted as ${TCO_LEN} chars via t.co)`,
+      ``,
+      `Free tier (280):    ${count}/${FREE_LIMIT} — ${overFree ? `❌ over by ${count - FREE_LIMIT}, needs thread split` : `✅ ${FREE_LIMIT - count} remaining`}`,
+      `Premium (25,000):   ${count}/${PREMIUM_LIMIT} — ${overPremium ? "❌ over limit" : `✅ ${(PREMIUM_LIMIT - count).toLocaleString()} remaining`}`,
+      ``,
+      overFree ? `💡 Use split_long_text_into_thread to break into a 280-char tweet sequence.` : ``,
+      `🔗 Live counter: https://xtapdown.com/character-counter`,
+    ].filter(Boolean).join("\n");
+
+    return { content: [{ type: "text", text: out }] };
+  }
+);
+
+// ─── TOOL 9: Split Long Text Into Thread ───────────────────────────────────
+server.tool(
+  "split_long_text_into_thread",
+  "Split a long text into a numbered tweet thread (each tweet ≤ 280 chars). Uses X's weighted-length formula and t.co URL shortening (URLs always count as 23). Prefers sentence boundaries, then paragraph, then word.",
+  {
+    text: z.string().describe("Long text to thread-split"),
+    numbered: z.boolean().default(true).describe("Append ' i/N' numbering to each tweet"),
+  },
+  async ({ text, numbered }) => {
+    const TWEET_LIMIT = 280;
+    const TCO_LEN = 23;
+    const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+
+    const wlen = (s: string): number => {
+      const n = s.replace(URL_RE, "x".repeat(TCO_LEN));
+      let c = 0;
+      for (const ch of n) {
+        const cp = ch.codePointAt(0) || 0;
+        if (
+          (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0x303E) ||
+          (cp >= 0x3041 && cp <= 0x33FF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+          (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xA000 && cp <= 0xA4CF) ||
+          (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+          (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+          (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x1F000
+        ) c += 2; else c += 1;
+      }
+      return c;
+    };
+
+    if (wlen(text) <= TWEET_LIMIT && !numbered) {
+      return { content: [{ type: "text", text: `Single tweet (already within limit):\n\n${text}` }] };
+    }
+
+    // Two-pass split — first with conservative suffix reserve to know total
+    const split = (suffixReserve: number): string[] => {
+      const limit = TWEET_LIMIT - suffixReserve;
+      const tweets: string[] = [];
+      let remaining = text.trim();
+      while (remaining.length) {
+        if (wlen(remaining) <= limit) { tweets.push(remaining); break; }
+        let cutAt = 0, acc = 0;
+        for (let i = 0; i < remaining.length; i++) {
+          acc += wlen(remaining[i]);
+          if (acc > limit) break;
+          cutAt = i;
+        }
+        const slice = remaining.slice(0, cutAt + 1);
+        let breakAt = slice.lastIndexOf(". ");
+        if (breakAt < 80) breakAt = slice.lastIndexOf("\n");
+        if (breakAt < 40) breakAt = slice.lastIndexOf(" ");
+        if (breakAt < 1)  breakAt = cutAt;
+        tweets.push(remaining.slice(0, breakAt + 1).trim());
+        remaining = remaining.slice(breakAt + 1).trim();
+      }
+      return tweets;
+    };
+
+    const provisional = split(numbered ? 6 : 0);
+    const total = provisional.length;
+    const digitWidth = String(total).length;
+    const finalReserve = numbered ? 1 + digitWidth + 1 + digitWidth : 0; // " N/N"
+    const tweets = split(finalReserve);
+    const numberedTweets = numbered
+      ? tweets.map((t, i) => `${t} ${i + 1}/${tweets.length}`)
+      : tweets;
+
+    const out = [
+      `🧵 Thread split — ${numberedTweets.length} tweet(s)`,
+      ``,
+      ...numberedTweets.map((t, i) => `[Tweet ${i + 1} — ${wlen(t)} chars]\n${t}`),
+      ``,
+      `🔗 Interactive splitter: https://xtapdown.com/thread-splitter`,
+    ].join("\n\n");
+
+    return { content: [{ type: "text", text: out }] };
+  }
+);
+
+// ─── TOOL 10: Build X Advanced Search URL ─────────────────────────────────
+server.tool(
+  "build_x_search_url",
+  "Build an X (Twitter) advanced search URL from structured filters. Returns a clickable URL using X's official advanced search operators (from:, since:, until:, min_faves:, lang:, filter:media etc).",
+  {
+    query: z.string().optional().describe("Free-text keywords (e.g. 'AI agents')"),
+    from: z.string().optional().describe("Posts from a specific username (no @)"),
+    to: z.string().optional().describe("Posts replying to a specific username (no @)"),
+    mentions: z.string().optional().describe("Posts mentioning a username (no @)"),
+    sinceDate: z.string().optional().describe("YYYY-MM-DD lower bound (inclusive)"),
+    untilDate: z.string().optional().describe("YYYY-MM-DD upper bound (inclusive)"),
+    minFaves: z.number().int().min(0).optional().describe("Minimum likes"),
+    minRetweets: z.number().int().min(0).optional().describe("Minimum reposts"),
+    minReplies: z.number().int().min(0).optional().describe("Minimum replies"),
+    minBookmarks: z.number().int().min(0).optional().describe("Minimum bookmarks (the strongest save signal in 2026)"),
+    lang: z.string().optional().describe("ISO 639-1 language code (e.g. 'en', 'es', 'tr')"),
+    mediaFilter: z.enum(["any","videos","native_video","images","links"]).optional().describe("Media type filter"),
+    verifiedOnly: z.boolean().default(false).describe("filter:verified — verified accounts only"),
+    excludeReplies: z.boolean().default(false).describe("-filter:replies — exclude replies"),
+    excludeRetweets: z.boolean().default(false).describe("-filter:retweets — exclude reposts"),
+    sortMode: z.enum(["top","live"]).default("top").describe("'top' (relevance) or 'live' (recent)"),
+  },
+  async (args) => {
+    const parts: string[] = [];
+    if (args.query) parts.push(args.query.trim());
+    if (args.from) parts.push(`from:${args.from.replace(/^@/, "")}`);
+    if (args.to) parts.push(`to:${args.to.replace(/^@/, "")}`);
+    if (args.mentions) parts.push(`@${args.mentions.replace(/^@/, "")}`);
+    if (args.sinceDate) parts.push(`since:${args.sinceDate}`);
+    if (args.untilDate) parts.push(`until:${args.untilDate}`);
+    if (args.minFaves != null) parts.push(`min_faves:${args.minFaves}`);
+    if (args.minRetweets != null) parts.push(`min_retweets:${args.minRetweets}`);
+    if (args.minReplies != null) parts.push(`min_replies:${args.minReplies}`);
+    if (args.minBookmarks != null) parts.push(`min_bookmarks:${args.minBookmarks}`);
+    if (args.lang) parts.push(`lang:${args.lang}`);
+    if (args.mediaFilter) {
+      const map: Record<string, string> = {
+        any: "filter:media", videos: "filter:videos", native_video: "filter:native_video",
+        images: "filter:images", links: "filter:links",
+      };
+      parts.push(map[args.mediaFilter]);
+    }
+    if (args.verifiedOnly) parts.push("filter:verified");
+    if (args.excludeReplies) parts.push("-filter:replies");
+    if (args.excludeRetweets) parts.push("-filter:retweets");
+
+    if (!parts.length) {
+      return { content: [{ type: "text", text: "❌ Need at least one filter (query, from, since, min_faves, etc.)" }] };
+    }
+
+    const q = parts.join(" ");
+    const url = `https://x.com/search?q=${encodeURIComponent(q)}&src=typed_query&f=${args.sortMode === "live" ? "live" : "top"}`;
+
+    const out = [
+      `🔍 X Advanced Search URL`,
+      ``,
+      `Query: ${q}`,
+      `Sort:  ${args.sortMode === "live" ? "Latest (live)" : "Top (relevance)"}`,
+      ``,
+      `🔗 ${url}`,
+      ``,
+      `📚 Full operator reference: https://xtapdown.com/search-operator-cheatsheet`,
+      `🎯 Visual builder UI: https://xtapdown.com/advanced-search`,
+    ].join("\n");
+
+    return { content: [{ type: "text", text: out }] };
+  }
+);
+
+// ─── TOOL 11: Generate Fancy Unicode Text ─────────────────────────────────
+const FANCY_MAPS: Record<string, { upper: string[]; lower: string[]; digits?: string[] }> = {
+  bold: {
+    upper: ["𝐀","𝐁","𝐂","𝐃","𝐄","𝐅","𝐆","𝐇","𝐈","𝐉","𝐊","𝐋","𝐌","𝐍","𝐎","𝐏","𝐐","𝐑","𝐒","𝐓","𝐔","𝐕","𝐖","𝐗","𝐘","𝐙"],
+    lower: ["𝐚","𝐛","𝐜","𝐝","𝐞","𝐟","𝐠","𝐡","𝐢","𝐣","𝐤","𝐥","𝐦","𝐧","𝐨","𝐩","𝐪","𝐫","𝐬","𝐭","𝐮","𝐯","𝐰","𝐱","𝐲","𝐳"],
+    digits: ["𝟎","𝟏","𝟐","𝟑","𝟒","𝟓","𝟔","𝟕","𝟖","𝟗"],
+  },
+  italic: {
+    upper: ["𝐴","𝐵","𝐶","𝐷","𝐸","𝐹","𝐺","𝐻","𝐼","𝐽","𝐾","𝐿","𝑀","𝑁","𝑂","𝑃","𝑄","𝑅","𝑆","𝑇","𝑈","𝑉","𝑊","𝑋","𝑌","𝑍"],
+    lower: ["𝑎","𝑏","𝑐","𝑑","𝑒","𝑓","𝑔","ℎ","𝑖","𝑗","𝑘","𝑙","𝑚","𝑛","𝑜","𝑝","𝑞","𝑟","𝑠","𝑡","𝑢","𝑣","𝑤","𝑥","𝑦","𝑧"],
+  },
+  boldItalic: {
+    upper: ["𝑨","𝑩","𝑪","𝑫","𝑬","𝑭","𝑮","𝑯","𝑰","𝑱","𝑲","𝑳","𝑴","𝑵","𝑶","𝑷","𝑸","𝑹","𝑺","𝑻","𝑼","𝑽","𝑾","𝑿","𝒀","𝒁"],
+    lower: ["𝒂","𝒃","𝒄","𝒅","𝒆","𝒇","𝒈","𝒉","𝒊","𝒋","𝒌","𝒍","𝒎","𝒏","𝒐","𝒑","𝒒","𝒓","𝒔","𝒕","𝒖","𝒗","𝒘","𝒙","𝒚","𝒛"],
+  },
+  monospace: {
+    upper: ["𝙰","𝙱","𝙲","𝙳","𝙴","𝙵","𝙶","𝙷","𝙸","𝙹","𝙺","𝙻","𝙼","𝙽","𝙾","𝙿","𝚀","𝚁","𝚂","𝚃","𝚄","𝚅","𝚆","𝚇","𝚈","𝚉"],
+    lower: ["𝚊","𝚋","𝚌","𝚍","𝚎","𝚏","𝚐","𝚑","𝚒","𝚓","𝚔","𝚕","𝚖","𝚗","𝚘","𝚙","𝚚","𝚛","𝚜","𝚝","𝚞","𝚟","𝚠","𝚡","𝚢","𝚣"],
+    digits: ["𝟶","𝟷","𝟸","𝟹","𝟺","𝟻","𝟼","𝟽","𝟾","𝟿"],
+  },
+  script: {
+    upper: ["𝒜","ℬ","𝒞","𝒟","ℰ","ℱ","𝒢","ℋ","ℐ","𝒥","𝒦","ℒ","ℳ","𝒩","𝒪","𝒫","𝒬","ℛ","𝒮","𝒯","𝒰","𝒱","𝒲","𝒳","𝒴","𝒵"],
+    lower: ["𝒶","𝒷","𝒸","𝒹","ℯ","𝒻","ℊ","𝒽","𝒾","𝒿","𝓀","𝓁","𝓂","𝓃","ℴ","𝓅","𝓆","𝓇","𝓈","𝓉","𝓊","𝓋","𝓌","𝓍","𝓎","𝓏"],
+  },
+  doubleStruck: {
+    upper: ["𝔸","𝔹","ℂ","𝔻","𝔼","𝔽","𝔾","ℍ","𝕀","𝕁","𝕂","𝕃","𝕄","ℕ","𝕆","ℙ","ℚ","ℝ","𝕊","𝕋","𝕌","𝕍","𝕎","𝕏","𝕐","ℤ"],
+    lower: ["𝕒","𝕓","𝕔","𝕕","𝕖","𝕗","𝕘","𝕙","𝕚","𝕛","𝕜","𝕝","𝕞","𝕟","𝕠","𝕡","𝕢","𝕣","𝕤","𝕥","𝕦","𝕧","𝕨","𝕩","𝕪","𝕫"],
+    digits: ["𝟘","𝟙","𝟚","𝟛","𝟜","𝟝","𝟞","𝟟","𝟠","𝟡"],
+  },
+  smallCaps: {
+    upper: ["ᴀ","ʙ","ᴄ","ᴅ","ᴇ","ꜰ","ɢ","ʜ","ɪ","ᴊ","ᴋ","ʟ","ᴍ","ɴ","ᴏ","ᴘ","ǫ","ʀ","ꜱ","ᴛ","ᴜ","ᴠ","ᴡ","x","ʏ","ᴢ"],
+    lower: ["ᴀ","ʙ","ᴄ","ᴅ","ᴇ","ꜰ","ɢ","ʜ","ɪ","ᴊ","ᴋ","ʟ","ᴍ","ɴ","ᴏ","ᴘ","ǫ","ʀ","ꜱ","ᴛ","ᴜ","ᴠ","ᴡ","x","ʏ","ᴢ"],
+  },
+};
+
+server.tool(
+  "generate_fancy_unicode_text",
+  "Convert plain ASCII text into a fancy Unicode style suitable for X bios and tweets. 7 styles supported: bold, italic, boldItalic, monospace, script, doubleStruck, smallCaps.",
+  {
+    text: z.string().describe("ASCII text to transform"),
+    style: z.enum(["bold","italic","boldItalic","monospace","script","doubleStruck","smallCaps"])
+      .describe("Style preset"),
+  },
+  async ({ text, style }) => {
+    const map = FANCY_MAPS[style];
+    let out = "";
+    for (const ch of text) {
+      const code = ch.codePointAt(0) || 0;
+      if (code >= 65 && code <= 90) out += map.upper[code - 65]; // A-Z
+      else if (code >= 97 && code <= 122) out += map.lower[code - 97]; // a-z
+      else if (code >= 48 && code <= 57 && map.digits) out += map.digits[code - 48]; // 0-9
+      else out += ch;
+    }
+    const result = [
+      `✨ Fancy Unicode (${style})`,
+      ``,
+      `Original: ${text}`,
+      `Result:   ${out}`,
+      ``,
+      `📋 Copy & paste anywhere X accepts text (bio, posts, display name).`,
+      `🔗 22 more styles + live preview: https://xtapdown.com/tweet-font-generator`,
+    ].join("\n");
+    return { content: [{ type: "text", text: result }] };
+  }
+);
+
+// ─── TOOL 12: X Search Operators Cheatsheet ────────────────────────────────
+const SEARCH_OPS: { category: string; ops: { syntax: string; example: string; desc: string }[] }[] = [
+  { category: "User & account", ops: [
+    { syntax: "from:username", example: "from:elonmusk Tesla", desc: "Posts by a specific user." },
+    { syntax: "-from:username", example: "AI -from:spambot", desc: "Exclude a user from results." },
+    { syntax: "to:username", example: "to:nasa thanks", desc: "Replies directed at a user." },
+    { syntax: "@username", example: "@OpenAI breakthrough", desc: "Mentions of a user anywhere in text." },
+    { syntax: "filter:verified", example: "AI filter:verified", desc: "Verified accounts only (legacy + Premium)." },
+    { syntax: "filter:blue_verified", example: "crypto filter:blue_verified", desc: "Premium (blue tick) accounts only." },
+  ]},
+  { category: "Engagement & virality", ops: [
+    { syntax: "min_faves:N", example: "AI min_faves:1000", desc: "Posts with at least N likes — best viral-find operator." },
+    { syntax: "min_retweets:N", example: "startup min_retweets:500", desc: "Posts with at least N reposts." },
+    { syntax: "min_replies:N", example: "controversial min_replies:100", desc: "Posts with at least N replies — finds debate threads." },
+    { syntax: "min_bookmarks:N", example: "AI guide min_bookmarks:500", desc: "Posts with at least N bookmarks — strongest 'save' signal since 2024." },
+    { syntax: "min_quote_tweets:N", example: "hot take min_quote_tweets:50", desc: "Posts that triggered N+ quote tweets — viral debate signal." },
+  ]},
+  { category: "Date range", ops: [
+    { syntax: "since:YYYY-MM-DD", example: "AI since:2026-01-01", desc: "Posts on or after the date." },
+    { syntax: "until:YYYY-MM-DD", example: "AI until:2026-05-30", desc: "Posts on or before the date." },
+    { syntax: "within_time:Nh", example: "launch within_time:24h", desc: "Posts within last N hours/days (6h, 3d, 2w)." },
+  ]},
+  { category: "Media & content type", ops: [
+    { syntax: "filter:media", example: "tutorial filter:media", desc: "Any media attached." },
+    { syntax: "filter:native_video", example: "demo filter:native_video", desc: "Only videos uploaded directly to X (excludes YouTube etc) — algorithm-favored." },
+    { syntax: "filter:images", example: "design filter:images", desc: "Posts with images (excludes GIFs)." },
+    { syntax: "filter:links", example: "news filter:links", desc: "Posts containing links." },
+    { syntax: "card_name:player", example: "podcast card_name:player", desc: "Posts with audio/video player card." },
+  ]},
+  { category: "Phrase, exclusion, matching", ops: [
+    { syntax: "\"exact phrase\"", example: "\"build in public\"", desc: "Exact phrase match." },
+    { syntax: "term1 OR term2", example: "Claude OR ChatGPT", desc: "Either term." },
+    { syntax: "-term", example: "AI -hype", desc: "Exclude a term." },
+    { syntax: "lang:xx", example: "fitness lang:tr", desc: "Filter by language (ISO 639-1: en, tr, es, ja, ...)." },
+  ]},
+];
+
+server.tool(
+  "get_x_search_operators_cheatsheet",
+  "Return the complete X (Twitter) advanced search operators reference, grouped by category, with syntax / example / description for each operator. Updated for 2026.",
+  {
+    category: z.enum(["all","user","engagement","date","media","phrase"]).default("all")
+      .describe("Filter by category — or 'all' for the full sheet"),
+  },
+  async ({ category }) => {
+    const map: Record<string, string> = {
+      user: "User & account", engagement: "Engagement & virality", date: "Date range",
+      media: "Media & content type", phrase: "Phrase, exclusion, matching",
+    };
+    const filter = category === "all" ? null : map[category];
+    const groups = filter ? SEARCH_OPS.filter(g => g.category === filter) : SEARCH_OPS;
+
+    const lines = [`📚 X Advanced Search Operators${filter ? ` — ${filter}` : ""}`, ``];
+    for (const g of groups) {
+      lines.push(`## ${g.category}`);
+      lines.push(``);
+      for (const op of g.ops) {
+        lines.push(`  • \`${op.syntax}\``);
+        lines.push(`    Example: \`${op.example}\``);
+        lines.push(`    ${op.desc}`);
+        lines.push(``);
+      }
+    }
+    lines.push(`🔗 Full live cheatsheet: https://xtapdown.com/search-operator-cheatsheet`);
+    lines.push(`🎯 Build a query visually: https://xtapdown.com/advanced-search`);
+
+    return { content: [{ type: "text", text: lines.join("\n") }] };
+  }
+);
+
 // ============================================================
 //  TRANSPORT — stdio (local) or HTTP (Railway / Smithery)
 // ============================================================
@@ -593,7 +965,7 @@ if (isHttp) {
   });
 
   app.get("/", (_req, res) => {
-    res.json({ name: "xtapdown-mcp", version: "1.0.0", status: "ok" });
+    res.json({ name: "xtapdown-mcp", version: "1.1.0", status: "ok" });
   });
 
   const port = Number(process.env.PORT) || 3000;
