@@ -1,0 +1,17 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["farukkolip"],
+  "build": {
+    "nodeVersion": "22",
+    "buildSteps": [
+      "npm ci",
+      "npm run build"
+    ],
+    "cmdArguments": [
+      "mcp-proxy",
+      "--",
+      "node",
+      "dist/index.js"
+    ]
+  }
+}
