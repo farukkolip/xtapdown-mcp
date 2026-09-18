@@ -270,6 +270,60 @@ function syndicationToken(id) {
     const n = Number(id) / 1e15;
     return ((n * Math.PI).toString(36)).replace(/(0+|\.)/g, '');
 }
+// ============================================================
+//  ERROR + NETWORK HELPERS
+// ============================================================
+const VERSION = "1.3.0";
+// Every failure goes back with isError: true so the calling model can tell
+// a failed call from a successful one that merely contains the word
+// "error". Without the flag, "❌ Tweet not found" is just text content and
+// the model has no way to branch on it.
+function toolError(text) {
+    return { content: [{ type: "text", text: `❌ ${text}` }], isError: true };
+}
+const FETCH_TIMEOUT_MS = 15_000;
+// fetch with a hard timeout. Neither upstream (X's syndication endpoint,
+// xtapdown.com/api) has an SLA; without this a hung connection blocks the
+// tool call — and the model waiting on it — indefinitely.
+async function fetchWithTimeout(url, init = {}) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    try {
+        return await fetch(url, { ...init, signal: ctrl.signal });
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+// Map an upstream failure to something the model can act on. A bare
+// "HTTP 429" tells it nothing; "wait 60s" does. 403 on the syndication
+// endpoint is a protected account, which is a different situation from a
+// deleted post and should not be reported as one.
+function upstreamError(res, what) {
+    if (res.status === 429) {
+        const ra = res.headers.get("retry-after");
+        const secs = ra && /^\d+$/.test(ra) ? Number(ra) : 60;
+        return toolError(`Rate limited by upstream (HTTP 429). Wait ${secs}s before calling this tool again.`);
+    }
+    if (res.status === 403) {
+        return toolError(`${what} is from a protected account — not accessible without following the author.`);
+    }
+    if (res.status === 404) {
+        return toolError(`${what} not found — it may have been deleted, or the ID is wrong.`);
+    }
+    if (res.status >= 500) {
+        return toolError(`Upstream is failing (HTTP ${res.status}). This is on their side; retry in a minute.`);
+    }
+    return toolError(`Upstream error: HTTP ${res.status}`);
+}
+// Network-level failures. Timeout is called out separately because the
+// right response ("retry once") differs from a DNS or connection failure.
+function networkError(err) {
+    if (err instanceof Error && err.name === "AbortError") {
+        return toolError(`Upstream timed out after ${FETCH_TIMEOUT_MS / 1000}s. Retry once; if it persists the source is down.`);
+    }
+    return toolError(`Network error: ${err instanceof Error ? err.message : "unknown"}`);
+}
 function pickBand(followers, er) {
     const tier = ENGAGEMENT_BANDS.find(b => followers < b.max) ?? ENGAGEMENT_BANDS[ENGAGEMENT_BANDS.length - 1];
     if (er >= tier.excellent)
@@ -287,7 +341,7 @@ function pickBand(followers, er) {
 // ============================================================
 const server = new mcp_js_1.McpServer({
     name: "xtapdown",
-    version: "1.2.1",
+    version: VERSION,
 });
 // ─── TOOL 1: Download X (Twitter) Post ──────────────────────────────────────
 server.tool("download_tweet", "Download an X (Twitter) post — video, GIF, images, or article. Returns direct media URLs, author info, and engagement stats. Uses the public X syndication endpoint, no auth required.", {
@@ -295,23 +349,19 @@ server.tool("download_tweet", "Download an X (Twitter) post — video, GIF, imag
 }, async ({ url }) => {
     const id = extractTweetId(url);
     if (!id) {
-        return { content: [{ type: "text", text: "❌ Invalid URL. Provide an x.com or twitter.com /status/<id> link." }] };
+        return toolError("Invalid URL. Provide an x.com or twitter.com /status/<id> link.");
     }
     try {
         const token = syndicationToken(id);
         const apiUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&token=${token}&lang=en`;
-        const res = await fetch(apiUrl, {
+        const res = await fetchWithTimeout(apiUrl, {
             headers: {
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
                 "Accept": "application/json",
             },
         });
-        if (res.status === 404) {
-            return { content: [{ type: "text", text: "❌ Tweet not found — it may be deleted, private, or from a protected account." }] };
-        }
-        if (!res.ok) {
-            return { content: [{ type: "text", text: `❌ Upstream error: HTTP ${res.status}` }] };
-        }
+        if (!res.ok)
+            return upstreamError(res, "Post");
         const data = (await res.json());
         const media = data.mediaDetails || [];
         const videoMedia = media.find(m => m.type === "video" || m.type === "animated_gif");
@@ -363,7 +413,7 @@ server.tool("download_tweet", "Download an X (Twitter) post — video, GIF, imag
         return { content: [{ type: "text", text: lines.join("\n") }] };
     }
     catch (err) {
-        return { content: [{ type: "text", text: `❌ Network error: ${err instanceof Error ? err.message : "unknown"}` }] };
+        return networkError(err);
     }
 });
 // ─── TOOL 2: Get X Hashtags by Niche ───────────────────────────────────────
@@ -374,7 +424,7 @@ server.tool("get_x_hashtags", "Get curated X (Twitter) hashtags for a niche, plu
 }, async ({ niche }) => {
     const data = NICHES[niche];
     if (!data)
-        return { content: [{ type: "text", text: "❌ Unknown niche." }] };
+        return toolError("Unknown niche.");
     const tagList = data.hashtags.map(h => `#${h}`).join("  ");
     const out = [
         `📌 X Hashtags — ${data.label}`,
@@ -395,7 +445,7 @@ server.tool("get_best_time_to_post_x", "Get the best times to post on X (Twitter
 }, async ({ country }) => {
     const data = BEST_TIMES[country];
     if (!data)
-        return { content: [{ type: "text", text: "❌ Country not supported yet." }] };
+        return toolError("Country not supported yet.");
     const names = {
         US: "United States 🇺🇸", GB: "United Kingdom 🇬🇧", CA: "Canada 🇨🇦",
         AU: "Australia 🇦🇺", TR: "Türkiye 🇹🇷", DE: "Germany 🇩🇪",
@@ -419,7 +469,7 @@ server.tool("generate_tweet_hook", "Generate proven tweet hook formulas for a ca
 }, async ({ category, topic }) => {
     const hooks = HOOKS[category];
     if (!hooks)
-        return { content: [{ type: "text", text: "❌ Unknown category." }] };
+        return toolError("Unknown category.");
     const out = [
         `⚡ Tweet ${category} Hook Formulas`,
         topic ? `   Topic: ${topic}` : "",
@@ -509,12 +559,11 @@ server.tool("get_x_trends", "Get the current top trending topics on X (Twitter) 
     limit: zod_1.z.number().int().min(1).max(50).default(20).describe("Max trends to return (1-50, default 20)"),
 }, async ({ country, limit }) => {
     try {
-        const res = await fetch(`https://xtapdown.com/api/trends?country=${country}`, {
-            headers: { "User-Agent": "xtapdown-mcp/1.1.0" },
+        const res = await fetchWithTimeout(`https://xtapdown.com/api/trends?country=${country}`, {
+            headers: { "User-Agent": `xtapdown-mcp/${VERSION}` },
         });
-        if (!res.ok) {
-            return { content: [{ type: "text", text: `❌ Upstream error: HTTP ${res.status}` }] };
-        }
+        if (!res.ok)
+            return upstreamError(res, "Trends feed");
         const data = await res.json();
         const trends = (data.trends ?? []).slice(0, limit);
         if (trends.length === 0) {
@@ -533,7 +582,7 @@ server.tool("get_x_trends", "Get the current top trending topics on X (Twitter) 
         return { content: [{ type: "text", text: out }] };
     }
     catch (err) {
-        return { content: [{ type: "text", text: `❌ Network error: ${err instanceof Error ? err.message : "unknown"}` }] };
+        return networkError(err);
     }
 });
 // ─── TOOL 8: Count Tweet Characters (X-weighted) ──────────────────────────
@@ -706,7 +755,7 @@ server.tool("build_x_search_url", "Build an X (Twitter) advanced search URL from
     if (args.excludeRetweets)
         parts.push("-filter:retweets");
     if (!parts.length) {
-        return { content: [{ type: "text", text: "❌ Need at least one filter (query, from, since, min_faves, etc.)" }] };
+        return toolError("Need at least one filter (query, from, since, min_faves, etc.)");
     }
     const q = parts.join(" ");
     const url = `https://x.com/search?q=${encodeURIComponent(q)}&src=typed_query&f=${args.sortMode === "live" ? "live" : "top"}`;
@@ -794,7 +843,7 @@ server.tool("get_tweet_screenshot_url", "Generate a deep-link to XTapDown's twee
 }, async ({ tweetUrl, theme, background }) => {
     const id = extractTweetId(tweetUrl);
     if (!id) {
-        return { content: [{ type: "text", text: "❌ Invalid URL. Provide an x.com or twitter.com /status/<id> link." }] };
+        return toolError("Invalid URL. Provide an x.com or twitter.com /status/<id> link.");
     }
     const params = new URLSearchParams({ url: tweetUrl, theme, bg: background });
     const deepLink = `https://xtapdown.com/tweet-screenshot?${params.toString()}`;
@@ -918,7 +967,7 @@ server.tool("find_viral_tweets_for_niche", "Get the top X (Twitter) creators in 
 }, async ({ niche }) => {
     const data = VIRAL_PATTERNS[niche];
     if (!data)
-        return { content: [{ type: "text", text: "❌ Unknown niche." }] };
+        return toolError("Unknown niche.");
     const out = [
         `🔥 Viral Patterns — ${niche}`,
         ``,

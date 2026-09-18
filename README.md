@@ -4,7 +4,7 @@ An MCP (Model Context Protocol) server that gives any LLM client — Claude
 Desktop, Cursor, Cline, Continue, or your own agent — direct access to
 the [XTapDown](https://xtapdown.com) X (Twitter) creator toolkit.
 
-Six tools, zero auth, zero rate limits for the data tools, free.
+Fourteen tools, read-only, zero auth, free.
 
 ## Tools (14)
 
@@ -93,6 +93,32 @@ quota, no surprises.
 Once added to your MCP client, the LLM can autonomously fetch tweet data
 and apply XTapDown's research data to whatever you're working on —
 content drafts, social audits, strategy threads, monetization math.
+
+## Design boundaries
+
+This server is **read-only by construction**. It has no write tools, no
+account, no token, no OAuth. Every tool either reads public data through
+X's syndication endpoint or does local computation. The two tools that
+produce text (`generate_tweet_hook`, `split_long_text_into_thread`)
+return it to the caller — posting is a separate, human action in a
+different tool. The approval gate is structural: it is the absence of a
+post tool, not a flag.
+
+What the model gets back on failure (since 1.3.0):
+
+- Every failed call sets `isError: true`, so the model can branch on
+  failure instead of pattern-matching an emoji in text.
+- Network calls time out after 15 s and report it as a timeout, distinct
+  from a connection failure.
+- HTTP 429 from upstream is returned as *"rate limited, wait N seconds"*
+  (from `Retry-After` when present), not as a bare status code.
+- A protected account (403) and a deleted post (404) are reported as
+  different situations.
+
+What it does not do: it does not add its own rate limit on top of the
+upstream. A read tool pointed at someone can still be used to bulk-collect
+public data. The only defence is that it reads what X already serves to
+anyone.
 
 ## Data sources
 
